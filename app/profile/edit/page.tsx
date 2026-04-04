@@ -8,6 +8,7 @@ import useSWR from 'swr'
 import { ArrowLeft, Camera, Plus, Trash2, Loader2 } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import { api, swrFetcher, getErrorMessage } from '@/lib/api'
+import { syncUserSnapshotAcrossClientCaches } from '@/lib/user-client-sync'
 import { cn } from '@/lib/utils'
 import toast from 'react-hot-toast'
 import ProfileImageCropper from '@/components/profile/ProfileImageCropper'
@@ -65,6 +66,7 @@ export default function EditProfilePage() {
   const [cropState, setCropState] = useState<null | { kind: 'avatar' | 'cover'; file: File }>(null)
 
   // Personal
+  const [username, setUsername] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [bio, setBio] = useState('')
   const [pinned, setPinned] = useState('')
@@ -102,6 +104,7 @@ export default function EditProfilePage() {
 
   useEffect(() => {
     if (!ext) return
+    setUsername(ext.username || profile?.username || '')
     setDisplayName(ext.display_name || ext.full_name || '')
     setBio(ext.bio || '')
     setPinned(ext.pinned_info || '')
@@ -121,7 +124,14 @@ export default function EditProfilePage() {
     if (ext.interests) setInterests(i => ({ ...i, ...ext.interests }))
     if (ext.links?.length) setLinks(ext.links)
     if (ext.privacy_settings) setPriv(p => ({ ...p, ...ext.privacy_settings }))
-  }, [ext])
+  }, [ext, profile?.username])
+
+  useEffect(() => {
+    if (ext || !profile) return
+    setUsername(profile.username || '')
+    setDisplayName(profile.display_name || profile.full_name || '')
+    setBio(profile.bio || '')
+  }, [ext, profile])
 
   useEffect(() => {
     setCoverPreview(ext?.cover_url || profile?.cover_url || null)
@@ -133,12 +143,17 @@ export default function EditProfilePage() {
 
   async function uploadFile(file: File, field: 'avatar_url' | 'cover_url', previewUrl?: string) {
     try {
+      if (!profile) throw new Error('Profile not loaded')
       const uploadType = field === 'avatar_url' ? 'avatars' : 'covers'
       const { uploadToImageKit } = await import('@/lib/upload')
       const result = await uploadToImageKit(file, uploadType as any)
       if (!result?.url) throw new Error('Upload failed')
       const response = await api.patch('/api/users/profile', { [field]: result.url }, { requireAuth: true }) as any
       await refreshProfile()
+      syncUserSnapshotAcrossClientCaches(response?.data || {
+        id: profile.id,
+        [field]: result.url,
+      })
       mutateExt((current: any) => current ? ({
         ...current,
         data: {
@@ -172,15 +187,61 @@ export default function EditProfilePage() {
   async function handleSave() {
     setSaving(true)
     try {
-      await api.patch('/api/users/extended-profile', {
+      if (!profile) throw new Error('Profile not loaded')
+      const response = await api.patch('/api/users/extended-profile', {
+        username: username.trim() || null,
         display_name: displayName, bio, pinned_info: pinned,
         current_city: currentCity, hometown, dob: dob || null,
         gender, pronouns, relationship_status: relationship || null,
         languages, social_instagram: instagram, social_twitter: twitter,
         social_linkedin: linkedin, social_youtube: youtube,
         work, education, interests, links,
-        privacy_settings: priv }, { requireAuth: true })
+        privacy_settings: priv }, { requireAuth: true }) as any
       await refreshProfile()
+      syncUserSnapshotAcrossClientCaches({
+        id: profile.id,
+        username: response?.data?.username ?? (username.trim().toLowerCase() || null),
+        display_name: response?.data?.display_name ?? (displayName.trim() || null),
+        bio: response?.data?.bio ?? (bio.trim() || null),
+        avatar_url: response?.data?.avatar_url ?? profile.avatar_url ?? null,
+        cover_url: response?.data?.cover_url ?? coverPreview ?? null,
+        city: response?.data?.city ?? (currentCity.trim() || null),
+        current_city: response?.data?.current_city ?? (currentCity.trim() || null),
+        hometown: response?.data?.hometown ?? (hometown.trim() || null),
+        pronouns: response?.data?.pronouns ?? (pronouns.trim() || null),
+        relationship_status: response?.data?.relationship_status ?? (relationship || null),
+        languages,
+        pinned_info: response?.data?.pinned_info ?? (pinned.trim() || null),
+        privacy_settings: priv as any,
+        is_private: response?.data?.is_private ?? profile.is_private,
+        is_verified: response?.data?.is_verified ?? profile.is_verified,
+      } as any)
+      mutateExt((current: any) => current ? ({
+        ...current,
+        data: {
+          ...current.data,
+          username: response?.data?.username ?? (username.trim().toLowerCase() || null),
+          display_name: response?.data?.display_name ?? (displayName.trim() || null),
+          bio: response?.data?.bio ?? (bio.trim() || null),
+          current_city: response?.data?.current_city ?? (currentCity.trim() || null),
+          hometown: response?.data?.hometown ?? (hometown.trim() || null),
+          dob: response?.data?.dob ?? (dob || null),
+          gender: response?.data?.gender ?? (gender || null),
+          pronouns: response?.data?.pronouns ?? (pronouns.trim() || null),
+          relationship_status: response?.data?.relationship_status ?? (relationship || null),
+          languages,
+          social_instagram: instagram || null,
+          social_twitter: twitter || null,
+          social_linkedin: linkedin || null,
+          social_youtube: youtube || null,
+          pinned_info: response?.data?.pinned_info ?? (pinned.trim() || null),
+          privacy_settings: priv,
+          work,
+          education,
+          interests,
+          links,
+        },
+      }) : current, false)
       toast.success('Profile saved! ✓')
       router.back()
     } catch (err) { toast.error(getErrorMessage(err)) }
@@ -232,7 +293,7 @@ export default function EditProfilePage() {
         </div>
         <div className="pb-1">
           <p className="font-black text-lg leading-tight">{profile.display_name || profile.full_name || profile.username}</p>
-          <p className="text-xs text-text-muted">@{profile.username}</p>
+          <p className="text-xs text-text-muted">@{username || profile.username || 'username'}</p>
         </div>
       </div>
 
@@ -240,6 +301,16 @@ export default function EditProfilePage() {
 
         {/* INTRO */}
         <Sec title="Intro" emoji="👋">
+          <FLD label="Username">
+            <input
+              value={username}
+              onChange={e => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 30))}
+              className="input-base text-sm"
+              maxLength={30}
+              placeholder="your_username"
+            />
+            <p className="text-xs text-text-muted mt-1">3-30 letters, numbers or underscore.</p>
+          </FLD>
           <FLD label="Display Name"><input value={displayName} onChange={e => setDisplayName(e.target.value)} className="input-base text-sm" maxLength={50} /></FLD>
           <FLD label="Bio">
             <textarea value={bio} onChange={e => setBio(e.target.value)} className="input-base text-sm resize-none" rows={2} maxLength={160} />
@@ -366,7 +437,7 @@ export default function EditProfilePage() {
         </Sec>
 
         {/* SOCIAL MEDIA */}
-        <Sec title="Social Media" emoji="📱" action={<VisCycle value={priv.show_social} onVis={v => setPriv(p => ({...p,show_social:v}))} onChange={v => setPriv(p => ({...p,show_social:v}))} />}>
+        <Sec title="Social Media" emoji="📱" action={<VisCycle value={priv.show_social} onChange={v => setPriv(p => ({...p,show_social:v}))} />}>
           {[
             {label:'Instagram', emoji:'📷', val:instagram, set:setInstagram, ph:'@username'},
             {label:'Twitter/X', emoji:'🐦', val:twitter, set:setTwitter, ph:'@username'},
