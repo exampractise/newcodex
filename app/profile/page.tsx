@@ -20,6 +20,7 @@ import { useRealtimePostCounts } from '@/hooks/useRealtimePostCounts'
 import ProfileAboutSections from '@/components/profile/ProfileAboutSections'
 import ProfileHero from '@/components/profile/ProfileHero'
 import { supabase } from '@/lib/supabase'
+import { patchUserSnapshotInValue } from '@/lib/user-client-sync'
 
 const BADGE_LABELS: Record<string, string> = {
   streak_7: '🔥 7-Day Streak',
@@ -98,7 +99,7 @@ export default function ProfilePage() {
     swrFetcher,
     { revalidateOnFocus: true, revalidateOnMount: true, dedupingInterval: 0, refreshInterval: 30000 }
   )
-  const { data: extData } = useSWR(
+  const { data: extData, mutate: mutateExt } = useSWR(
     profile?.id ? `/api/users/extended-profile?user_id=${profile.id}` : null,
     swrFetcher,
     { revalidateOnFocus: false }
@@ -113,17 +114,132 @@ export default function ProfilePage() {
     if (!profile?.id) return
     const channel = supabase.channel(`profile-posts:${profile.id}`)
       .on('postgres_changes', {
-        event: '*',
+        event: 'INSERT',
         schema: 'public',
         table: 'posts',
         filter: `user_id=eq.${profile.id}`,
-      }, () => mutateFull())
+      }, async (payload) => {
+        const inserted = payload.new as any
+        if (!inserted?.id) return
+
+        try {
+          const response = await swrFetcher(`/api/posts/${inserted.id}`) as any
+          const freshPost = response?.data
+          if (!freshPost) {
+            await mutateFull()
+            await mutateExt()
+            return
+          }
+
+          mutateFull((current: any) => {
+            if (!current?.data) return current
+            const currentPosts = Array.isArray(current.data.posts) ? current.data.posts : []
+            const exists = currentPosts.some((post: any) => post.id === freshPost.id)
+            return {
+              ...current,
+              data: {
+                ...current.data,
+                post_count: exists
+                  ? (current.data.post_count ?? currentPosts.length)
+                  : (current.data.post_count ?? currentPosts.length) + 1,
+                posts: [freshPost, ...currentPosts.filter((post: any) => post.id !== freshPost.id)].slice(0, 50),
+              },
+            }
+          }, false)
+          mutateExt((current: any) => current?.data ? ({
+            ...current,
+            data: {
+              ...current.data,
+              post_count: (current.data.post_count ?? 0) + 1,
+            },
+          }) : current, false)
+        } finally {
+          void mutateFull()
+          void mutateExt()
+        }
+      })
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'posts',
+        filter: `user_id=eq.${profile.id}`,
+      }, (payload) => {
+        const updated = payload.new as any
+        if (!updated?.id) return
+        if (updated.is_deleted) {
+          mutateFull((current: any) => {
+            if (!current?.data) return current
+            const currentPosts = Array.isArray(current.data.posts) ? current.data.posts : []
+            const nextPosts = currentPosts.filter((post: any) => post.id !== updated.id)
+            return {
+              ...current,
+              data: {
+                ...current.data,
+                post_count: Math.max(0, (current.data.post_count ?? currentPosts.length) - (nextPosts.length === currentPosts.length ? 0 : 1)),
+                posts: nextPosts,
+              },
+            }
+          }, false)
+          mutateExt((current: any) => current?.data ? ({
+            ...current,
+            data: {
+              ...current.data,
+              post_count: Math.max(0, (current.data.post_count ?? 0) - 1),
+            },
+          }) : current, false)
+          return
+        }
+        void mutateFull()
+      })
       .subscribe()
 
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [profile?.id, mutateFull])
+  }, [profile?.id, mutateExt, mutateFull])
+
+  useEffect(() => {
+    if (!profile?.id) return
+
+    const channel = supabase.channel(`profile-user:${profile.id}`)
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'users',
+        filter: `id=eq.${profile.id}`,
+      }, (payload) => {
+        const next = payload.new as any
+        if (!next?.id) return
+
+        const snapshot = {
+          id: next.id,
+          full_name: next.full_name ?? null,
+          username: next.username ?? null,
+          display_name: next.display_name ?? null,
+          bio: next.bio ?? null,
+          avatar_url: next.avatar_url ?? null,
+          cover_url: next.cover_url ?? null,
+          city: next.city ?? null,
+          current_city: next.current_city ?? null,
+          hometown: next.hometown ?? null,
+          pronouns: next.pronouns ?? null,
+          relationship_status: next.relationship_status ?? null,
+          languages: Array.isArray(next.languages) ? next.languages : null,
+          pinned_info: next.pinned_info ?? null,
+          is_verified: !!next.is_verified,
+          is_private: !!next.is_private,
+          privacy_settings: next.privacy_settings ?? undefined,
+        }
+
+        mutateFull((current: any) => patchUserSnapshotInValue(current, snapshot), false)
+        mutateExt((current: any) => patchUserSnapshotInValue(current, snapshot), false)
+      })
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [profile?.id, mutateExt, mutateFull])
   const pendingPosts = usePendingUserPosts(profile?.id)
 
   if (loading || !profile) {
@@ -141,6 +257,7 @@ export default function ProfilePage() {
   const followerCount  = fd?.follower_count  ?? 0
   const followingCount = fd?.following_count ?? 0
   const points     = fd?.points
+  const postCount  = fd?.post_count ?? ext?.post_count ?? posts.length
   const badges: any[] = []
   const displayName = profile.display_name || profile.full_name || profile.username || 'You'
   const currentCity = ext?.current_city || profile.current_city || profile.city
@@ -197,7 +314,7 @@ export default function ProfilePage() {
         quickFacts={quickFacts}
         interestTags={interestPreviewTags}
         stats={[
-          { label: 'Posts', value: posts.length },
+          { label: 'Posts', value: postCount },
           { label: 'Followers', value: followerCount, onClick: () => router.push(`/profile/${profile.id}/followers`) },
           { label: 'Following', value: followingCount, onClick: () => router.push(`/profile/${profile.id}/following`) },
           { label: 'Points', value: points?.total_points || 0, accent: true },
