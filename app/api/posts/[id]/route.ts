@@ -33,10 +33,27 @@ export async function GET(req: NextRequest, { params }: Ctx) {
     const { data: user } = post.user_id
       ? await admin
           .from('users')
-          .select('id, username, full_name, display_name, avatar_url, is_verified, city')
+          .select('id, username, full_name, display_name, avatar_url, is_verified, city, is_private')
           .eq('id', post.user_id)
           .maybeSingle()
       : { data: null as any }
+
+    if (user?.is_private && userId !== post.user_id) {
+      if (!userId) {
+        return NextResponse.json({ error: 'Post not found' }, { status: 404 })
+      }
+
+      const { data: followRow } = await admin
+        .from('follows')
+        .select('follower_id')
+        .eq('follower_id', userId)
+        .eq('following_id', post.user_id)
+        .maybeSingle()
+
+      if (!followRow) {
+        return NextResponse.json({ error: 'Post not found' }, { status: 404 })
+      }
+    }
 
     const { data: reactions } = await admin
       .from('reactions').select('type, user_id').eq('post_id', params.id)
@@ -111,7 +128,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
 
     admin.rpc('increment_post_view', { p_post_id: params.id, p_user_id: userId })
       .then(() => {})
-      .catch(() => {
+      .then(undefined, () => {
         // Fallback if RPC doesn't exist
         admin.from('posts')
           .update({ view_count: (post.view_count || 0) + 1 })
