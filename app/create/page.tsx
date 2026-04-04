@@ -19,24 +19,10 @@ import TopBar from '@/components/layout/TopBar'
 import BottomNav from '@/components/layout/BottomNav'
 import type { Post } from '@/types'
 import { addPendingPost } from '@/lib/pendingPosts'
+import { purgeDynamicCaches } from '@/lib/client-cache'
 
 const DRAFT_KEY = 'hushly-post-draft-v2'
 const FEED_REFRESH_KEY = 'hushly-feed-refresh'
-const DYNAMIC_CACHE_NAMES = ['feed-cache', 'apis', 'pages', 'pages-rsc', 'pages-rsc-prefetch', 'start-url', 'next-data']
-
-async function clearDynamicCaches() {
-  if (typeof window === 'undefined' || !('caches' in window)) return
-  try {
-    const cacheKeys = await caches.keys()
-    await Promise.all(
-      cacheKeys
-        .filter((key) => DYNAMIC_CACHE_NAMES.some((name) => key.includes(name)))
-        .map((key) => caches.delete(key))
-    )
-  } catch {
-    // Best effort only — posting should still succeed even if cache cleanup fails.
-  }
-}
 
 function buildPendingPost(createdPost: any, profile: any): Post {
   return {
@@ -322,7 +308,7 @@ export default function CreatePage() {
           addPendingPost(buildPendingPost(created.data, profile))
         }
       } catch {}
-      await clearDynamicCaches()
+      await purgeDynamicCaches()
       toast.success('Posted! 🎉')
       // Force a unique navigation target so stale page caches cannot win after posting.
       window.location.replace(`/?posted=${encodeURIComponent(refreshNonce)}`)
