@@ -4,9 +4,11 @@ import { SWRConfig } from 'swr'
 import type { ReactNode } from 'react'
 
 import { useRealtimeMessages } from '@/hooks/useRealtimeMessages'
+import { useRealtimeUserSync } from '@/hooks/useRealtimeUserSync'
 
 function RealtimeInit() {
   useRealtimeMessages()
+  useRealtimeUserSync()
   return null
 }
 
