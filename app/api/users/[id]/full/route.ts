@@ -20,10 +20,11 @@ export async function GET(req: NextRequest, { params }: Ctx) {
     const isOwner = viewerId === params.id
 
     // All queries in parallel — each wrapped so one failure doesn't block others
-    const safeQuery = async (fn: () => Promise<any>) => {
+    const safeQuery = async (fn: () => PromiseLike<any> | any) => {
       try { return await fn() } catch { return { data: null, count: 0, error: null } }
     }
 
+    const PROFILE_POST_LIMIT = 50
     const corePostSelect = 'id,user_id,content,created_at,updated_at,view_count,is_anonymous,is_mystery,image_url,video_url,video_thumbnail_url,tags,city,latitude,longitude'
     const optionalPostSelect = 'id,gif_url,feeling,feeling_emoji,activity,activity_emoji,activity_detail,location_name,is_life_event,life_event_type,life_event_emoji,scope'
 
@@ -33,7 +34,8 @@ export async function GET(req: NextRequest, { params }: Ctx) {
         .eq('user_id', params.id)
         .eq('is_deleted', false)
         .order('created_at', { ascending: false })
-        .limit(20)
+        .order('id', { ascending: false })
+        .limit(PROFILE_POST_LIMIT)
 
       if (coreError) throw coreError
       const basePosts = corePosts || []
@@ -61,13 +63,14 @@ export async function GET(req: NextRequest, { params }: Ctx) {
       }
     }
 
-    const [userRes, followerRes, followingRes, pointsRes, postsRes, followRes] = await Promise.all([
+    const [userRes, followerRes, followingRes, pointsRes, postsRes, postCountRes, followRes] = await Promise.all([
       // Users query is NOT wrapped in safeQuery — we need to distinguish "not found" vs "error"
       supabase.from('users').select('id,username,full_name,display_name,bio,avatar_url,cover_url,city,current_city,hometown,pronouns,relationship_status,languages,pinned_info,is_verified,is_banned,created_at,privacy_settings,is_private,is_anonymous').eq('id', params.id).single(),
       safeQuery(() => supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', params.id)),
       safeQuery(() => supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', params.id)),
       safeQuery(() => supabase.from('user_points').select('total_points,weekly_points,level').eq('user_id', params.id).single()),
       safeQuery(queryProfilePosts),
+      safeQuery(() => supabase.from('posts').select('id', { count: 'exact', head: true }).eq('user_id', params.id).eq('is_deleted', false)),
       safeQuery(() => viewerId && viewerId !== params.id
         ? supabase.from('follows').select('follower_id')
             .eq('follower_id', viewerId).eq('following_id', params.id).maybeSingle()
@@ -116,6 +119,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
         follower_count:  followerRes.count ?? 0,
         following_count: followingRes.count ?? 0,
         points:          pointsRes.data ?? { total_points: 0, weekly_points: 0, level: 'curious_newcomer' },
+        post_count:      postCountRes.count ?? enrichedPosts.length,
         posts:           enrichedPosts,
         is_following:    !!followRes.data,
         is_own_profile:  isOwner,
