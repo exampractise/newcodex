@@ -14,6 +14,7 @@ import {
 import { api, getErrorMessage, swrFetcher } from '@/lib/api'
 import { useAuth } from '@/hooks/useAuth'
 import { cn, getRelativeTime } from '@/lib/utils'
+import { getOptimizedUrl } from '@/lib/imagekit'
 import BottomNav from '@/components/layout/BottomNav'
 import DesktopSidebar from '@/components/layout/DesktopSidebar'
 import toast from 'react-hot-toast'
@@ -72,12 +73,12 @@ function PostCard({ post }: { post: any }) {
       className="block bg-bg-card border border-border rounded-2xl overflow-hidden hover:border-primary/30 transition-all group">
       {post.gif_url && !post.image_url && !post.video_url && (
         <div className="w-full max-h-72 overflow-hidden bg-bg-card2">
-          <img src={post.gif_url} className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-300" alt="" loading="lazy"/>
+          <img src={getOptimizedUrl(post.gif_url, 'profile')} className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-300" alt="" loading="lazy" decoding="async"/>
         </div>
       )}
       {post.image_url && (
         <div className="w-full max-h-72 overflow-hidden bg-bg-card2">
-          <img src={post.image_url} className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-300" alt="" loading="lazy"/>
+          <img src={getOptimizedUrl(post.image_url, 'profile')} className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-300" alt="" loading="lazy" decoding="async"/>
         </div>
       )}
       {post.video_url && !post.image_url && (
@@ -124,6 +125,20 @@ export default function ProfileDetailPage() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'follows',
         filter: `following_id=eq.${id}` }, () => mutate())
       .subscribe()
+    return () => { supabase.removeChannel(channel) }
+  }, [id, mutate])
+
+  useEffect(() => {
+    if (!id) return
+    const channel = supabase.channel(`profile-posts:${id}`)
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'posts',
+        filter: `user_id=eq.${id}`,
+      }, () => mutate())
+      .subscribe()
+
     return () => { supabase.removeChannel(channel) }
   }, [id, mutate])
 
