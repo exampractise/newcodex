@@ -99,7 +99,14 @@ async function enrichFeedPosts(
         ...post,
       }
 
-      const user = merged.user || userMap.get(merged.user_id) || null
+      const freshUser = (userMap.get(merged.user_id) as Record<string, any> | undefined) || null
+      const existingUser: Record<string, any> | null =
+        merged.user && typeof merged.user === 'object' && !Array.isArray(merged.user)
+          ? (merged.user as Record<string, any>)
+          : null
+      const user = freshUser
+        ? { ...(existingUser || {}), ...freshUser }
+        : existingUser
       return {
         ...merged,
         tags: Array.isArray(merged.tags) ? merged.tags : [],
@@ -433,7 +440,7 @@ export async function GET(req: NextRequest) {
               .or('scope.eq.global,scope.is.null')
               .gte('created_at', freshnessWindow)
               .order('created_at', { ascending: false })
-              .limit(Math.min(limit, 10))
+              .limit(limit)
             if (blockedIds.length) q = q.not('user_id', 'in', `(${blockedIds.join(',')})`)
             return q
           })
