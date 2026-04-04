@@ -11,6 +11,7 @@ import DesktopSidebar from '@/components/layout/DesktopSidebar'
 import useSWR from 'swr'
 import { swrFetcher } from '@/lib/api'
 import { cn, getRelativeTime } from '@/lib/utils'
+import { getOptimizedUrl } from '@/lib/imagekit'
 import Link from 'next/link'
 import TopBar from '@/components/layout/TopBar'
 import { usePendingUserPosts } from '@/hooks/usePendingPosts'
@@ -18,6 +19,7 @@ import { mergePostsWithPending } from '@/lib/pendingPosts'
 import { useRealtimePostCounts } from '@/hooks/useRealtimePostCounts'
 import ProfileAboutSections from '@/components/profile/ProfileAboutSections'
 import ProfileHero from '@/components/profile/ProfileHero'
+import { supabase } from '@/lib/supabase'
 
 const BADGE_LABELS: Record<string, string> = {
   streak_7: '🔥 7-Day Streak',
@@ -52,12 +54,12 @@ function PostCard({ post }: { post: any }) {
       className="block bg-bg-card border border-border rounded-2xl overflow-hidden hover:border-primary/30 transition-all group">
       {post.gif_url && !post.image_url && !post.video_url && (
         <div className="w-full max-h-72 overflow-hidden bg-bg-card2">
-          <img src={post.gif_url} className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-300" alt="" loading="lazy"/>
+          <img src={getOptimizedUrl(post.gif_url, 'profile')} className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-300" alt="" loading="lazy" decoding="async"/>
         </div>
       )}
       {post.image_url && (
         <div className="w-full max-h-72 overflow-hidden bg-bg-card2">
-          <img src={post.image_url} className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-300" alt="" loading="lazy"/>
+          <img src={getOptimizedUrl(post.image_url, 'profile')} className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-300" alt="" loading="lazy" decoding="async"/>
         </div>
       )}
       {post.video_url && !post.image_url && (
@@ -91,7 +93,7 @@ export default function ProfilePage() {
     if (!loading && !isLoggedIn) router.push('/login?redirect=/profile')
   }, [loading, isLoggedIn, router])
 
-  const { data: fullData } = useSWR(
+  const { data: fullData, mutate: mutateFull } = useSWR(
     profile?.id ? `/api/users/${profile.id}/full` : null,
     swrFetcher,
     { revalidateOnFocus: true, revalidateOnMount: true, dedupingInterval: 0, refreshInterval: 30000 }
@@ -106,6 +108,22 @@ export default function ProfilePage() {
     swrFetcher,
     { revalidateOnFocus: false }
   )
+
+  useEffect(() => {
+    if (!profile?.id) return
+    const channel = supabase.channel(`profile-posts:${profile.id}`)
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'posts',
+        filter: `user_id=eq.${profile.id}`,
+      }, () => mutateFull())
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [profile?.id, mutateFull])
   const pendingPosts = usePendingUserPosts(profile?.id)
 
   if (loading || !profile) {
