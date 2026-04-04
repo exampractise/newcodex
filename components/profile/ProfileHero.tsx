@@ -1,6 +1,7 @@
 'use client'
 
 import { Shield } from 'lucide-react'
+import { getOptimizedUrl } from '@/lib/imagekit'
 
 type QuickFact = {
   icon: React.ReactNode
@@ -27,7 +28,16 @@ function ProfileAvatar({ user }: { user: any }) {
   const initials = (user?.display_name || user?.username || '?')[0]?.toUpperCase()
 
   if (user?.avatar_url) {
-    return <img src={user.avatar_url} alt={user?.display_name || 'Profile photo'} className="w-full h-full object-cover" />
+    return (
+      <img
+        src={getOptimizedUrl(user.avatar_url, 'avatar')}
+        alt={user?.display_name || 'Profile photo'}
+        className="w-full h-full object-cover"
+        loading="eager"
+        decoding="async"
+        fetchPriority="high"
+      />
+    )
   }
 
   return (
@@ -67,7 +77,14 @@ export default function ProfileHero({
     <section className="relative">
       <div className="profile-cover-shell relative h-[196px] sm:h-[240px] overflow-hidden border-b border-border/60">
         {coverUrl ? (
-          <img src={coverUrl} className="w-full h-full object-cover" alt="" loading="lazy" />
+          <img
+            src={getOptimizedUrl(coverUrl, 'cover')}
+            className="w-full h-full object-cover"
+            alt=""
+            loading="eager"
+            decoding="async"
+            fetchPriority="high"
+          />
         ) : (
           <div className="absolute inset-0 mesh-bg" />
         )}
