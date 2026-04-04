@@ -8,6 +8,7 @@ export const maxDuration = 10
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase-server'
 import { isValidUUID, sanitizeInput } from '@/lib/security'
+import { invalidateFeed, invalidateProfile } from '@/lib/redis'
 
 export async function GET(req: NextRequest) {
   try {
@@ -153,7 +154,7 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json()
     const {
       // Basic
-      display_name, bio, city, current_city, hometown, gender, dob,
+      display_name, username, bio, city, current_city, hometown, gender, dob,
       nationality, relationship_status, languages, website_url,
       pronouns, social_instagram, social_twitter, social_linkedin, social_youtube,
       pinned_info, privacy_settings,
@@ -162,10 +163,39 @@ export async function PATCH(req: NextRequest) {
 
     // Update base user record
     const userUpdate: Record<string, any> = {}
+    if (username !== undefined) {
+      const cleanUsername = String(username || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9_]/g, '')
+        .slice(0, 30)
+
+      if (cleanUsername.length > 0 && cleanUsername.length < 3) {
+        return NextResponse.json({ error: 'Username must be 3+ characters' }, { status: 400 })
+      }
+
+      if (cleanUsername) {
+        const { data: taken } = await supabase
+          .from('users')
+          .select('id')
+          .eq('username', cleanUsername)
+          .neq('id', me.id)
+          .maybeSingle()
+
+        if (taken) {
+          return NextResponse.json({ error: 'Username already taken' }, { status: 409 })
+        }
+      }
+
+      userUpdate.username = cleanUsername || null
+    }
     if (display_name !== undefined) userUpdate.display_name = sanitizeInput(display_name).slice(0, 50)
     if (bio !== undefined) userUpdate.bio = sanitizeInput(bio).slice(0, 160)
     if (city !== undefined) userUpdate.city = sanitizeInput(city || '').slice(0, 100)
-    if (current_city !== undefined) userUpdate.current_city = sanitizeInput(current_city || '').slice(0, 100)
+    if (current_city !== undefined) {
+      const cleanCurrentCity = sanitizeInput(current_city || '').slice(0, 100)
+      userUpdate.current_city = cleanCurrentCity
+      if (city === undefined) userUpdate.city = cleanCurrentCity
+    }
     if (hometown !== undefined) userUpdate.hometown = sanitizeInput(hometown || '').slice(0, 100)
     if (gender !== undefined) userUpdate.gender = gender
     if (dob !== undefined) userUpdate.dob = dob || null
@@ -181,8 +211,28 @@ export async function PATCH(req: NextRequest) {
     if (pinned_info !== undefined) userUpdate.pinned_info = sanitizeInput(pinned_info || '').slice(0, 300)
     if (privacy_settings !== undefined) userUpdate.privacy_settings = privacy_settings
 
+    const userSelect = `
+      id, username, display_name, full_name, bio, avatar_url, cover_url,
+      city, current_city, hometown, gender, dob, nationality,
+      relationship_status, languages, website_url, pronouns,
+      social_instagram, social_twitter, social_linkedin, social_youtube,
+      pinned_info, is_verified, is_private, privacy_settings
+    `
+    let updatedUser: any = null
+
     if (Object.keys(userUpdate).length > 0) {
-      await supabase.from('users').update(userUpdate).eq('id', me.id)
+      const { data: nextUser, error: userError } = await supabase
+        .from('users')
+        .update(userUpdate)
+        .eq('id', me.id)
+        .select(userSelect)
+        .single()
+
+      if (userError) {
+        return NextResponse.json({ error: userError.message }, { status: 500 })
+      }
+
+      updatedUser = nextUser
     }
 
     // Update work entries (replace all)
@@ -256,7 +306,19 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    const res = NextResponse.json({ ok: true })
+    if (!updatedUser) {
+      const { data: nextUser } = await supabase
+        .from('users')
+        .select(userSelect)
+        .eq('id', me.id)
+        .single()
+      updatedUser = nextUser
+    }
+
+    invalidateProfile(me.id).catch(() => {})
+    invalidateFeed(me.id, updatedUser?.city || undefined).catch(() => {})
+
+    const res = NextResponse.json({ ok: true, data: updatedUser })
     res.headers.set('Cache-Control', 'no-store')
     return res
   } catch (err: any) {
