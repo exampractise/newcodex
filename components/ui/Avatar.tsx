@@ -1,5 +1,6 @@
 import Image from 'next/image'
 import { getInitials } from '@/lib/utils'
+import { getOptimizedUrl } from '@/lib/imagekit'
 import type { User } from '@/types'
 
 interface AvatarProps {
@@ -24,16 +25,21 @@ function getGradient(id?: string | null) {
 
 export default function Avatar({ user, size = 40, className = '' }: AvatarProps) {
   const s = `${size}px`
+  const avatarSrc = user?.avatar_url
+    ? getOptimizedUrl(user.avatar_url, size <= 40 ? 'avatar_sm' : 'avatar')
+    : null
 
-  if (user?.avatar_url) {
+  if (avatarSrc) {
     return (
       <Image
-        src={user.avatar_url}
+        src={avatarSrc}
         alt={user.display_name || 'User'}
         width={size}
         height={size}
         className={`rounded-full object-cover border border-border ${className}`}
         style={{ width: s, height: s, minWidth: s }}
+        sizes={s}
+        priority={size >= 64}
       />
     )
   }
