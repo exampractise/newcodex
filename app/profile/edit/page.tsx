@@ -9,6 +9,7 @@ import { ArrowLeft, Camera, Plus, Trash2, Loader2 } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import { api, swrFetcher, getErrorMessage } from '@/lib/api'
 import { syncUserSnapshotAcrossClientCaches } from '@/lib/user-client-sync'
+import { purgeDynamicCaches } from '@/lib/client-cache'
 import { cn } from '@/lib/utils'
 import toast from 'react-hot-toast'
 import ProfileImageCropper from '@/components/profile/ProfileImageCropper'
@@ -149,6 +150,7 @@ export default function EditProfilePage() {
       const result = await uploadToImageKit(file, uploadType as any)
       if (!result?.url) throw new Error('Upload failed')
       const response = await api.patch('/api/users/profile', { [field]: result.url }, { requireAuth: true }) as any
+      await purgeDynamicCaches()
       await refreshProfile()
       syncUserSnapshotAcrossClientCaches(response?.data || {
         id: profile.id,
@@ -197,6 +199,7 @@ export default function EditProfilePage() {
         social_linkedin: linkedin, social_youtube: youtube,
         work, education, interests, links,
         privacy_settings: priv }, { requireAuth: true }) as any
+      await purgeDynamicCaches()
       await refreshProfile()
       syncUserSnapshotAcrossClientCaches({
         id: profile.id,
