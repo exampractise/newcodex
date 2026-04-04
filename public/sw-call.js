@@ -9,6 +9,37 @@
  *   4. Notification click routing
  */
 
+const DYNAMIC_CACHE_NAMES = [
+  'feed-cache',
+  'apis',
+  'pages-rsc',
+  'pages-rsc-prefetch',
+  'next-data',
+  'pages',
+]
+
+async function clearDynamicCaches() {
+  const keys = await caches.keys()
+  await Promise.all(
+    keys
+      .filter((key) => DYNAMIC_CACHE_NAMES.some((name) => key.includes(name)))
+      .map((key) => caches.delete(key))
+  )
+}
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(clearDynamicCaches())
+})
+
+self.addEventListener('message', (event) => {
+  if (event?.data?.type !== 'purge-dynamic-caches') return
+  if (typeof event.waitUntil === 'function') {
+    event.waitUntil(clearDynamicCaches())
+    return
+  }
+  void clearDynamicCaches()
+})
+
 // Listen for push events (app closed or background)
 self.addEventListener('push', (event) => {
   if (!event.data) return
