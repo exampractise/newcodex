@@ -19,6 +19,7 @@ import BottomNav from '@/components/layout/BottomNav'
 import DesktopSidebar from '@/components/layout/DesktopSidebar'
 import Avatar from '@/components/ui/Avatar'
 import { syncUserSnapshotAcrossClientCaches } from '@/lib/user-client-sync'
+import { purgeDynamicCaches } from '@/lib/client-cache'
 import { cn } from '@/lib/utils'
 import toast from 'react-hot-toast'
 import Link from 'next/link'
@@ -194,6 +195,7 @@ function SettingsContent() {
         [type === 'avatar' ? 'avatar_url' : 'cover_url']: uploadResult.url
       }, { requireAuth: true }) as any
 
+      await purgeDynamicCaches()
       await refreshProfile()
       syncUserSnapshotAcrossClientCaches(response?.data || {
         id: profile.id,
@@ -226,6 +228,7 @@ function SettingsContent() {
         privacy_settings:    privacy,
       }, { requireAuth: true }) as any
 
+      await purgeDynamicCaches()
       await refreshProfile()
       syncUserSnapshotAcrossClientCaches(response?.data || {
         id: profile.id,
