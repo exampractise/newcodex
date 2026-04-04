@@ -409,6 +409,7 @@ export async function GET(req: NextRequest) {
 
       if (smartGlobalPosts) {
         let latestFollowingPosts: any[] = []
+        let latestGlobalPosts: any[] = []
         if (followingIds.length) {
           const recentSince = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString()
           const { data: recentFollowing } = await supabase
@@ -424,7 +425,21 @@ export async function GET(req: NextRequest) {
           latestFollowingPosts = recentFollowing || []
         }
 
-        posts = mergeUniquePosts(latestFollowingPosts, smartGlobalPosts).slice(0, limit)
+        if (!cursor) {
+          const freshnessWindow = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString()
+          latestGlobalPosts = await runQuery((sel) => {
+            let q = supabase.from('posts').select(sel)
+              .eq('is_deleted', false)
+              .or('scope.eq.global,scope.is.null')
+              .gte('created_at', freshnessWindow)
+              .order('created_at', { ascending: false })
+              .limit(Math.min(limit, 10))
+            if (blockedIds.length) q = q.not('user_id', 'in', `(${blockedIds.join(',')})`)
+            return q
+          })
+        }
+
+        posts = mergeUniquePosts(latestFollowingPosts, latestGlobalPosts, smartGlobalPosts).slice(0, limit)
       } else {
         const rawLimit = Math.min(limit * 3, 60)
         const fallbackPosts = await runQuery((sel) => {
