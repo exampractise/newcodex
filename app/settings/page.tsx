@@ -18,6 +18,7 @@ import TopBar from '@/components/layout/TopBar'
 import BottomNav from '@/components/layout/BottomNav'
 import DesktopSidebar from '@/components/layout/DesktopSidebar'
 import Avatar from '@/components/ui/Avatar'
+import { syncUserSnapshotAcrossClientCaches } from '@/lib/user-client-sync'
 import { cn } from '@/lib/utils'
 import toast from 'react-hot-toast'
 import Link from 'next/link'
@@ -177,22 +178,27 @@ function SettingsContent() {
   async function uploadPhoto(file: File, type: 'avatar' | 'cover') {
     const toastId = toast.loading(`Uploading ${type}…`)
     try {
+      if (!profile) throw new Error('Profile not loaded')
       const { uploadToImageKit } = await import('@/lib/upload')
       const uploadType = type === 'avatar' ? 'avatars' : 'covers'
       let fileToUpload = file
       try {
         const { compressImage } = await import('@/lib/media')
-        const comp = await compressImage(file, type)
+        const comp = await compressImage(file)
         fileToUpload = comp.file
       } catch { /* use original */ }
       const uploadResult = await uploadToImageKit(fileToUpload, uploadType as any)
       if (!uploadResult?.url) throw new Error('Upload failed')
 
-      await api.patch('/api/users/profile', {
+      const response = await api.patch('/api/users/profile', {
         [type === 'avatar' ? 'avatar_url' : 'cover_url']: uploadResult.url
-      }, { requireAuth: true })
+      }, { requireAuth: true }) as any
 
       await refreshProfile()
+      syncUserSnapshotAcrossClientCaches(response?.data || {
+        id: profile.id,
+        [type === 'avatar' ? 'avatar_url' : 'cover_url']: uploadResult.url,
+      })
       toast.success(`${type === 'avatar' ? 'Profile photo' : 'Cover photo'} updated!`, { id: toastId })
     } catch (err) {
       toast.error(getErrorMessage(err), { id: toastId })
@@ -202,7 +208,8 @@ function SettingsContent() {
   async function handleSave() {
     setSaving(true)
     try {
-      await api.patch('/api/users/profile', {
+      if (!profile) throw new Error('Profile not loaded')
+      const response = await api.patch('/api/users/profile', {
         display_name:        displayName.trim() || null,
         username:            username.trim() || null,
         bio:                 bio.trim() || null,
@@ -217,9 +224,22 @@ function SettingsContent() {
         languages:           languages,
         is_private:          isPrivate,
         privacy_settings:    privacy,
-      }, { requireAuth: true })
+      }, { requireAuth: true }) as any
 
       await refreshProfile()
+      syncUserSnapshotAcrossClientCaches(response?.data || {
+        id: profile.id,
+        display_name: displayName.trim() || null,
+        username: username.trim().toLowerCase() || null,
+        bio: bio.trim() || null,
+        city: city.trim() || null,
+        hometown: hometown.trim() || null,
+        pronouns: pronouns.trim() || null,
+        relationship_status: relationship || null,
+        languages,
+        is_private: isPrivate,
+        privacy_settings: privacy as any,
+      } as any)
       toast.success('Profile saved ✓')
     } catch (err) {
       toast.error(getErrorMessage(err))
