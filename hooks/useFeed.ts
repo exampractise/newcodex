@@ -29,7 +29,7 @@ interface FeedPage {
   nextCursor: string | null
 }
 
-const feedFetcher = (url: string) => swrFetcher<FeedPage>(url)
+const feedFetcher = (url: string) => swrFetcher(url) as Promise<FeedPage>
 const FEED_REFRESH_KEY = 'hushly-feed-refresh'
 
 function isConfirmedFeedPost(post: Post | null | undefined) {
@@ -68,6 +68,15 @@ function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number) {
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2
   return 6371 * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)))
+}
+
+async function fetchRealtimePost(postId: string): Promise<Post | null> {
+  try {
+    const response = await api.get<{ data?: Post }>(`/api/posts/${postId}`)
+    return response?.data ?? null
+  } catch {
+    return null
+  }
 }
 
 export function useFeed(filter: FeedFilter, lat?: number, lng?: number, roomSlug?: string, selectedCity?: string, radiusKm: number = 10) {
@@ -179,6 +188,17 @@ export function useFeed(filter: FeedFilter, lat?: number, lng?: number, roomSlug
 
   // Real-time new posts subscription — works for global, city, nearby, friends
   useEffect(() => {
+    async function prependRealtimePost(postId: string) {
+      const freshPost = await fetchRealtimePost(postId)
+      if (!freshPost) {
+        await mutateFeed()
+        return
+      }
+
+      upsertPost(freshPost)
+      mutateFeed((pages) => prependPostToPages(pages, freshPost), false)
+    }
+
     // Build a unique channel name per filter so each feed type gets its own stream
     const channelName = filter === 'nearby'
       ? `feed:nearby:${lat?.toFixed(2)}:${lng?.toFixed(2)}`
@@ -200,7 +220,7 @@ export function useFeed(filter: FeedFilter, lat?: number, lng?: number, roomSlug
         if (filter === 'city') {
           if (newPostScope !== 'city') return
           if (selectedCity && newPost.city !== selectedCity) return
-          void mutateFeed()
+          void prependRealtimePost(newPost.id)
           return
         }
         if (filter === 'room' && roomSlug) {
@@ -214,7 +234,7 @@ export function useFeed(filter: FeedFilter, lat?: number, lng?: number, roomSlug
         }
         if (filter === 'global') {
           if (newPostScope !== 'global') return
-          void mutateFeed()
+          void prependRealtimePost(newPost.id)
           return
         }
         if (filter === 'nearby') {
@@ -222,7 +242,7 @@ export function useFeed(filter: FeedFilter, lat?: number, lng?: number, roomSlug
           if (lat == null || lng == null) return
           if (newPost.latitude == null || newPost.longitude == null) return
           if (distanceKm(lat, lng, Number(newPost.latitude), Number(newPost.longitude)) > radiusKm) return
-          void mutateFeed()
+          void prependRealtimePost(newPost.id)
           return
         }
       })
