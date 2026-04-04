@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase-server'
 import { updateProfileSchema, validate } from '@/lib/validation/schemas'
 import { sanitizeInput } from '@/lib/security'
+import { invalidateFeed, invalidateProfile } from '@/lib/redis'
 
 export async function GET(req: NextRequest) {
   try {
@@ -43,7 +44,9 @@ export async function PATCH(req: NextRequest) {
     }
 
     const v = validate(updateProfileSchema, rawBody)
-    if (!v.success) return NextResponse.json({ error: v.error }, { status: 400 })
+    if (!v.success) {
+      return NextResponse.json({ error: 'error' in v ? v.error : 'Validation failed' }, { status: 400 })
+    }
     const body = v.data
 
     const updates: Record<string, any> = {}
@@ -111,6 +114,8 @@ export async function PATCH(req: NextRequest) {
     const { data, error } = await supabase
       .from('users').update(updates).eq('id', profile.id).select().single()
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    invalidateProfile(profile.id).catch(() => {})
+    invalidateFeed(profile.id, data?.city || undefined).catch(() => {})
     const res = NextResponse.json({ data })
     res.headers.set('Cache-Control', 'no-store')
     return res
